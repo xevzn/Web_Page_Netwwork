@@ -1,0 +1,133 @@
+---
+- name: 01. Recolección de Información (Switches y Routers)
+  hosts: all
+  gather_facts: no
+  connection: network_cli
+
+  vars:
+    csv_delimiter: ";"
+    switches_csv_file: "./outputs/switches_interfaces.csv"
+    switches_svi_csv_file: "./outputs/switches_svi.csv"
+    routers_csv_file: "./outputs/routers_interfaces.csv"
+
+  tasks:
+    # ==============================================================================
+    # 1. FASE DE PREPARACIÓN
+    # ==============================================================================
+    - name: Preparar entorno de archivos (Borrar viejos y crear encabezados)
+      block:
+        - name: Crear directorio
+          ansible.builtin.file:
+            path: ./outputs
+            state: directory
+
+        - name: Eliminar archivos viejos
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ switches_csv_file }}"
+            - "{{ switches_svi_csv_file }}"
+            - "{{ routers_csv_file }}"
+
+        - name: Crear encabezado SWITCHES (Interfaces)
+          ansible.builtin.copy:
+            dest: "{{ switches_csv_file }}"
+            content: "Dispositivo;Serie;Modelo;VersionIOS;Interfaz;Descripcion;Estado;VLAN;Duplex;Speed;Type\n"
+
+        - name: Crear encabezado SWITCHES (SVIs)
+          ansible.builtin.copy:
+            dest: "{{ switches_svi_csv_file }}"
+            content: "Dispositivo;Interfaz_SVI;IP_Address\n"
+
+        - name: Crear encabezado ROUTERS
+          ansible.builtin.copy:
+            dest: "{{ routers_csv_file }}"
+            content: "Dispositivo;Interfaz;IP;OK;Method;Status;Protocol\n"
+      delegate_to: localhost
+      run_once: true
+
+    # ==============================================================================
+    # 2. PROCESAMIENTO DE SWITCHES
+    # ==============================================================================
+    - name: Obtener datos de Switches
+      when: inventory_hostname in groups['switches']
+      cisco.ios.ios_command:
+        commands:
+          - show version
+          - show interfaces status
+          - show ip interface brief
+      register: sw_output
+
+    - name: Extraer Datos Generales (Switches)
+      when: inventory_hostname in groups['switches']
+      set_fact:
+        serie: "{{ (sw_output.stdout[0] | regex_search('(?i)System serial number\\s*:?\\s*(\\S+)', '\\1') | first) | default('N/A') }}"
+        modelo: "{{ (sw_output.stdout[0] | regex_search('(?i)Model number\\s*:?\\s*(\\S+)', '\\1') | first) | default('N/A') }}"
+        version_ios: "{{ (sw_output.stdout[0] | regex_search('(?i)Version\\s+([\\w\\.()]+)', '\\1') | first) | default('N/A') }}"
+
+    - name: Parsear Interfaces Físicas (Lógica de Anclaje)
+      when: inventory_hostname in groups['switches']
+      set_fact:
+        interfaces_parseadas: >-
+          {{ sw_output.stdout[1].splitlines()
+             | select('match', '^(Gi|Fa|Te|Eth|Po\d)')
+             | map('regex_replace', '^(\S+)\s+(.*?)\s+(connected|notconnect|err-disabled|disabled|inactive|monitoring)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.*)$', '\1;\2;\3;\4;\5;\6;\7')
+             | list }}
+
+    # CORRECCIÓN PRINCIPAL AQUI ABAJO
+    - name: Parsear SVIs (VLANs)
+      when: inventory_hostname in groups['switches']
+      set_fact:
+        svis_parseadas: >-
+          {{ sw_output.stdout[2].splitlines()
+             | select('match', '(?i)^Vlan')
+             | map('regex_replace', '^(\S+)\s+(\S+).*$', '\1;\2')
+             | list }}
+
+    - name: Guardar Interfaces Switches en CSV
+      when: inventory_hostname in groups['switches']
+      ansible.builtin.lineinfile:
+        path: "{{ switches_csv_file }}"
+        line: "{{ inventory_hostname }};{{ serie }};{{ modelo }};{{ version_ios }};{{ item }}"
+        insertafter: EOF
+      loop: "{{ interfaces_parseadas }}"
+      delegate_to: localhost
+
+    - name: Guardar SVIs Switches en CSV
+      when: inventory_hostname in groups['switches']
+      ansible.builtin.lineinfile:
+        path: "{{ switches_svi_csv_file }}"
+        line: "{{ inventory_hostname }};{{ item }}"
+        insertafter: EOF
+      loop: "{{ svis_parseadas }}"
+      delegate_to: localhost
+
+    # ==============================================================================
+    # 3. PROCESAMIENTO DE ROUTERS
+    # ==============================================================================
+    - name: Obtener datos Routers
+      when: inventory_hostname in groups['routers']
+      cisco.ios.ios_command:
+        commands:
+          - show ip interface brief
+      register: rtr_output
+
+    - name: Parsear Interfaces Routers
+      when: inventory_hostname in groups['routers']
+      set_fact:
+        rtr_interfaces: >-
+          {{ rtr_output.stdout[0].splitlines()
+             | select('match', '^(Gi|Fa|Se|Lo|Tu|Vl)')
+             | map('regex_replace', 'administratively down', 'admin_down')
+             | map('regex_replace', '\s+', ';')
+             | list }}
+
+    - name: Guardar Interfaces Routers en CSV
+      when: inventory_hostname in groups['routers']
+      ansible.builtin.lineinfile:
+        path: "{{ routers_csv_file }}"
+        line: "{{ inventory_hostname }};{{ item }}"
+        insertafter: EOF
+      loop: "{{ rtr_interfaces }}"
+      delegate_to: localhost

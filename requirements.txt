@@ -1,0 +1,8 @@
+streamlit
+pandas
+netmiko
+scapy
+ansible-runner
+cffi
+paramiko
+ansible

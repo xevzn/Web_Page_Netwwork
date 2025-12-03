@@ -1,0 +1,15 @@
+version: '3.8'
+
+services:
+  network-dashboard:
+    build: .
+    container_name: network_dashboard
+    restart: always
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./ansible_project:/app/ansible_project
+      - ./data:/app/data  # Para guardar la DB SQLite
+    # Importante: network_mode host permite hacer escaneos ARP reales en Linux
+    # Si estás en Windows/Mac con Docker Desktop, el ARP scan podría limitarse
+    # a la red interna de Docker.
