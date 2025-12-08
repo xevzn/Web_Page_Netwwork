@@ -1,1 +1,7 @@
 Dispositivo;Interfaz;IP;OK;Method;Status;Protocol
+R1;GigabitEthernet0/0;192.168.1.254;YES;NVRAM;up;up;
+R1;GigabitEthernet0/1;10.0.0.1;YES;NVRAM;down;down;
+R1;Serial0/0/0;unassigned;YES;NVRAM;admin_down;down;
+R1;Serial0/0/1;unassigned;YES;NVRAM;admin_down;down;
+R1;FastEthernet0/2/0;unassigned;YES;NVRAM;admin_down;down;
+R1;FastEthernet0/2/1;unassigned;YES;NVRAM;admin_down;down
